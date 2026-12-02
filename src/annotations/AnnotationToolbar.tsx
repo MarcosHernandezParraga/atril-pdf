@@ -1,10 +1,13 @@
 // Copyright (c) 2026 Marcos Hernández Párraga. Licensed under the MIT License.
 //
-// Floating, glassy toolbar of the annotate mode.
+// Floating, glassy toolbar of the annotate mode. It always fits the width of
+// the screen (on narrow screens the buttons go on two rows, without labels),
+// so "done" is always in view; colours and widths open from one button.
 
 import { BlurView } from 'expo-blur';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 
 import type { InputMode } from '../settings/defaults';
@@ -28,6 +31,7 @@ export function AnnotationToolbar({
   onClose,
   onInsert,
   bottom,
+  onHeight,
 }: {
   tools: ToolState;
   onChange: (t: ToolState) => void;
@@ -41,9 +45,15 @@ export function AnnotationToolbar({
   /** Places a small staff or an image on the page (then it can be moved and resized). */
   onInsert: (kind: 'staff' | 'image') => void;
   bottom: number;
+  /** Height of the toolbar, so the page is not hidden behind it. */
+  onHeight?: (height: number) => void;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
+  const { width: screenWidth } = useWindowDimensions();
+  // Labels under the icons when there is room for them.
+  const labels = screenWidth >= 600;
+  const [styleOpen, setStyleOpen] = useState(false);
   const setTool = (tool: AnnotationTool) => onChange({ ...tools, tool });
   const fingerOn = inputMode !== 'stylus';
 
@@ -58,7 +68,7 @@ export function AnnotationToolbar({
         accessibilityState={{ selected: active }}
         onPress={() => setTool(tool)}
         style={({ pressed }) => [
-          styles.tool,
+          labels ? styles.tool : styles.toolCompact,
           {
             backgroundColor: active ? theme.primary : 'transparent',
             transform: [{ scale: pressed ? 0.92 : active ? 1.06 : 1 }],
@@ -66,12 +76,14 @@ export function AnnotationToolbar({
         ]}
       >
         <Icon name={icon} size={24} color={active ? theme.onPrimary : theme.text} />
-        <Text
-          style={[styles.toolLabel, { color: active ? theme.onPrimary : theme.textSecondary }]}
-          numberOfLines={1}
-        >
-          {label}
-        </Text>
+        {labels ? (
+          <Text
+            style={[styles.toolLabel, { color: active ? theme.onPrimary : theme.textSecondary }]}
+            numberOfLines={1}
+          >
+            {label}
+          </Text>
+        ) : null}
       </Pressable>
     );
   };
@@ -83,12 +95,17 @@ export function AnnotationToolbar({
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={({ pressed }) => [styles.tool, { transform: [{ scale: pressed ? 0.92 : 1 }] }]}
+      style={({ pressed }) => [
+        labels ? styles.tool : styles.toolCompact,
+        { transform: [{ scale: pressed ? 0.92 : 1 }] },
+      ]}
     >
       <Icon name={icon} size={24} color={theme.text} />
-      <Text style={[styles.toolLabel, { color: theme.textSecondary }]} numberOfLines={1}>
-        {label}
-      </Text>
+      {labels ? (
+        <Text style={[styles.toolLabel, { color: theme.textSecondary }]} numberOfLines={1}>
+          {label}
+        </Text>
+      ) : null}
     </Pressable>
   );
 
@@ -105,6 +122,21 @@ export function AnnotationToolbar({
         ? tools.textColor
         : tools.penColor;
 
+  const widths = tools.tool === 'pen' ? PEN_WIDTHS : [];
+  const hasStyle = colors.length > 0 || widths.length > 0;
+  const glass = (
+    <>
+      <BlurView intensity={60} tint={theme.glassTint} style={[StyleSheet.absoluteFill, styles.blur]} />
+      <View
+        style={[
+          StyleSheet.absoluteFill,
+          styles.blur,
+          { backgroundColor: theme.scheme === 'dark' ? 'rgba(30,28,26,0.72)' : 'rgba(255,255,255,0.78)' },
+        ]}
+      />
+    </>
+  );
+
   return (
     <Animated.View
       entering={FadeInDown.springify().damping(16)}
@@ -112,105 +144,134 @@ export function AnnotationToolbar({
       style={[styles.wrap, { bottom }]}
       pointerEvents="box-none"
       testID="annotation-toolbar"
+      onLayout={(e) => onHeight?.(e.nativeEvent.layout.height)}
     >
+      {styleOpen && hasStyle ? (
+        // Colours and widths of the current tool.
+        <View style={[styles.bar, styles.styleBar, cardShadow(theme, 3)]} testID="annotation-style">
+          {glass}
+          <View style={styles.rows}>
+            {colors.map((c) => (
+              <Pressable
+                key={c}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('annotate.color')} ${c}`}
+                onPress={() =>
+                  onChange(
+                    tools.tool === 'highlighter'
+                      ? { ...tools, highlighterColor: c }
+                      : tools.tool === 'text'
+                        ? { ...tools, textColor: c }
+                        : { ...tools, penColor: c },
+                  )
+                }
+                style={[
+                  styles.swatch,
+                  {
+                    backgroundColor: c,
+                    borderColor: c === current ? theme.primary : 'rgba(0,0,0,0.12)',
+                    borderWidth: c === current ? 3 : 1,
+                  },
+                ]}
+              />
+            ))}
+            {widths.map((wd) => (
+              <Pressable
+                key={wd}
+                accessibilityRole="button"
+                accessibilityLabel={`${t('annotate.width')} ${wd}`}
+                onPress={() => onChange({ ...tools, penWidth: wd })}
+                style={[
+                  styles.widthBtn,
+                  { backgroundColor: tools.penWidth === wd ? theme.surfaceAlt : 'transparent' },
+                ]}
+              >
+                <View
+                  style={{ width: 22, height: wd * 2 + 1, borderRadius: 4, backgroundColor: theme.text }}
+                />
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
       <View style={[styles.bar, cardShadow(theme, 3)]}>
-        <BlurView intensity={60} tint={theme.glassTint} style={[StyleSheet.absoluteFill, styles.blur]} />
-        <View
-          style={[
-            StyleSheet.absoluteFill,
-            styles.blur,
-            { backgroundColor: theme.scheme === 'dark' ? 'rgba(30,28,26,0.72)' : 'rgba(255,255,255,0.78)' },
-          ]}
-        />
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
-          {toolButton('pen', 'pen', t('annotate.pen'))}
-          {toolButton('highlighter', 'marker', t('annotate.highlighter'))}
-          {toolButton('eraser', 'eraser', t('annotate.eraser'))}
-          {toolButton('text', 'format-text', t('annotate.text'))}
-          {toolButton('select', 'cursor-move', t('annotate.select'))}
-          {actionButton('insert-staff', 'view-headline', t('annotate.staff'), () => onInsert('staff'))}
-          {actionButton('insert-image', 'image-plus', t('annotate.image'), () => onInsert('image'))}
-          <View style={[styles.divider, { backgroundColor: theme.border }]} />
-          {colors.map((c) => (
+        {glass}
+        <View style={styles.rows}>
+          <View style={styles.group}>
+            {toolButton('pen', 'pen', t('annotate.pen'))}
+            {toolButton('highlighter', 'marker', t('annotate.highlighter'))}
+            {toolButton('eraser', 'eraser', t('annotate.eraser'))}
+            {toolButton('text', 'format-text', t('annotate.text'))}
+            {toolButton('select', 'cursor-move', t('annotate.select'))}
+            {actionButton('insert-staff', 'view-headline', t('annotate.staff'), () => onInsert('staff'))}
+            {actionButton('insert-image', 'image-plus', t('annotate.image'), () => onInsert('image'))}
+          </View>
+          <View style={styles.group}>
+            {hasStyle ? (
+              <Pressable
+                testID="annotate-style"
+                accessibilityRole="button"
+                accessibilityLabel={`${t('annotate.color')} · ${t('annotate.width')}`}
+                accessibilityState={{ expanded: styleOpen }}
+                onPress={() => setStyleOpen((o) => !o)}
+                style={[
+                  labels ? styles.tool : styles.toolCompact,
+                  { backgroundColor: styleOpen ? theme.surfaceAlt : 'transparent' },
+                ]}
+              >
+                <View
+                  style={[styles.currentSwatch, { backgroundColor: current, borderColor: theme.border }]}
+                />
+                {labels ? (
+                  <Text style={[styles.toolLabel, { color: theme.textSecondary }]} numberOfLines={1}>
+                    {t('annotate.color')}
+                  </Text>
+                ) : null}
+              </Pressable>
+            ) : null}
             <Pressable
-              key={c}
-              accessibilityRole="button"
-              accessibilityLabel={`${t('annotate.color')} ${c}`}
-              onPress={() =>
-                onChange(
-                  tools.tool === 'highlighter'
-                    ? { ...tools, highlighterColor: c }
-                    : tools.tool === 'text'
-                      ? { ...tools, textColor: c }
-                      : { ...tools, penColor: c },
-                )
-              }
+              testID="toggle-finger"
+              accessibilityRole="switch"
+              accessibilityState={{ checked: fingerOn }}
+              accessibilityLabel={fingerOn ? t('annotate.fingerOn') : t('annotate.stylusOnly')}
+              onPress={() => onInputMode(fingerOn ? 'stylus' : 'both')}
               style={[
-                styles.swatch,
-                {
-                  backgroundColor: c,
-                  borderColor: c === current ? theme.primary : 'rgba(0,0,0,0.12)',
-                  borderWidth: c === current ? 3 : 1,
-                },
+                labels ? styles.tool : styles.toolCompact,
+                { backgroundColor: fingerOn ? 'transparent' : theme.accent },
               ]}
-            />
-          ))}
-          {tools.tool === 'pen'
-            ? PEN_WIDTHS.map((wd) => (
-                <Pressable
-                  key={wd}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${t('annotate.width')} ${wd}`}
-                  onPress={() => onChange({ ...tools, penWidth: wd })}
-                  style={[
-                    styles.widthBtn,
-                    { backgroundColor: tools.penWidth === wd ? theme.surfaceAlt : 'transparent' },
-                  ]}
-                >
-                  <View
-                    style={{ width: 22, height: wd * 2 + 1, borderRadius: 4, backgroundColor: theme.text }}
-                  />
-                </Pressable>
-              ))
-            : null}
-          <View style={[styles.divider, { backgroundColor: theme.border }]} />
-          <Pressable
-            testID="toggle-finger"
-            accessibilityRole="switch"
-            accessibilityState={{ checked: fingerOn }}
-            accessibilityLabel={fingerOn ? t('annotate.fingerOn') : t('annotate.stylusOnly')}
-            onPress={() => onInputMode(fingerOn ? 'stylus' : 'both')}
-            style={[styles.tool, { backgroundColor: fingerOn ? 'transparent' : theme.accent }]}
-          >
-            <Icon
-              name={fingerOn ? 'gesture-tap' : 'draw-pen'}
-              size={24}
-              color={fingerOn ? theme.text : '#FFFFFF'}
-            />
-            <Text
-              style={[styles.toolLabel, { color: fingerOn ? theme.textSecondary : '#FFFFFF' }]}
-              numberOfLines={1}
             >
-              {fingerOn ? t('annotate.fingerOn') : t('annotate.stylusOnly')}
-            </Text>
-          </Pressable>
-          <IconButton
-            icon="undo"
-            label={t('common.undo')}
-            onPress={onUndo}
-            disabled={!canUndo}
-            testID="annotate-undo"
-          />
-          <IconButton icon="redo" label={t('common.redo')} onPress={onRedo} disabled={!canRedo} />
-          <IconButton
-            icon="check-circle"
-            label={t('common.done')}
-            onPress={onClose}
-            color={theme.primary}
-            size={30}
-            testID="annotate-done"
-          />
-        </ScrollView>
+              <Icon
+                name={fingerOn ? 'gesture-tap' : 'draw-pen'}
+                size={24}
+                color={fingerOn ? theme.text : '#FFFFFF'}
+              />
+              {labels ? (
+                <Text
+                  style={[styles.toolLabel, { color: fingerOn ? theme.textSecondary : '#FFFFFF' }]}
+                  numberOfLines={1}
+                >
+                  {fingerOn ? t('annotate.fingerOn') : t('annotate.stylusOnly')}
+                </Text>
+              ) : null}
+            </Pressable>
+            <IconButton
+              icon="undo"
+              label={t('common.undo')}
+              onPress={onUndo}
+              disabled={!canUndo}
+              testID="annotate-undo"
+            />
+            <IconButton icon="redo" label={t('common.redo')} onPress={onRedo} disabled={!canRedo} />
+            <IconButton
+              icon="check-circle"
+              label={t('common.done')}
+              onPress={onClose}
+              color={theme.primary}
+              size={30}
+              testID="annotate-done"
+            />
+          </View>
+        </View>
       </View>
     </Animated.View>
   );
@@ -219,8 +280,28 @@ export function AnnotationToolbar({
 const styles = StyleSheet.create({
   wrap: { position: 'absolute', left: SPACING.sm, right: SPACING.sm, alignItems: 'center' },
   bar: { borderRadius: RADIUS.xl, maxWidth: '100%' },
+  styleBar: { marginBottom: SPACING.xs },
   blur: { borderRadius: RADIUS.xl, overflow: 'hidden' },
-  row: { alignItems: 'center', paddingHorizontal: SPACING.sm, paddingVertical: SPACING.xs, gap: 2 },
+  // Groups of buttons that go on a second row when the screen is narrow.
+  rows: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: SPACING.xs,
+    paddingVertical: SPACING.xs,
+    columnGap: SPACING.sm,
+  },
+  group: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 2 },
+  toolCompact: {
+    minWidth: 44,
+    minHeight: 44,
+    borderRadius: RADIUS.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+  },
+  currentSwatch: { width: 26, height: 26, borderRadius: 13, borderWidth: 2 },
   tool: {
     minWidth: 58,
     minHeight: 52,
@@ -230,7 +311,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   toolLabel: { fontSize: 10.5, fontWeight: '600', marginTop: 1 },
-  divider: { width: 1, height: 32, marginHorizontal: SPACING.xs },
   swatch: { width: 30, height: 30, borderRadius: 15, marginHorizontal: 3 },
   widthBtn: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
 });

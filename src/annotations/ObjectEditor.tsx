@@ -82,7 +82,7 @@ function Handle({
 }) {
   const pan = useDrag(onStart, onMove, onEnd);
   return (
-    <GestureDetector gesture={pan}>
+    <GestureDetector gesture={pan} touchAction="none">
       <View
         testID={testID}
         style={[
@@ -182,7 +182,7 @@ export function ObjectEditor({
           <ImageShape page={page} viewWidth={viewWidth} ann={draft} />
         )
       ) : null}
-      <GestureDetector gesture={move}>
+      <GestureDetector gesture={move} touchAction="none">
         <View
           testID="object-frame"
           style={[

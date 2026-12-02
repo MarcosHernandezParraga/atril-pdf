@@ -36,6 +36,7 @@ export function usePageZoom({
   content,
   enabled,
   resetKey,
+  initial,
 }: {
   /** Size of the reading area. */
   box: Size;
@@ -44,24 +45,37 @@ export function usePageZoom({
   enabled: boolean;
   /** Whenever this changes (page turned, mode changed...) the zoom goes back to 100 %. */
   resetKey: string;
+  /** Zoom to start with (for example, the one used while reading). */
+  initial?: ZoomState;
 }) {
-  const scale = useSharedValue(1);
-  const tx = useSharedValue(0);
-  const ty = useSharedValue(0);
+  const scale = useSharedValue(initial?.scale ?? 1);
+  const tx = useSharedValue(initial?.x ?? 0);
+  const ty = useSharedValue(initial?.y ?? 0);
   const start = useSharedValue({ scale: 1, x: 0, y: 0, fx: 0, fy: 0, k0: 1 });
 
   // Zoom known by React (final value of each gesture), reset with `resetKey`.
-  const [info, setInfo] = useState({ key: resetKey, zoom: 1 });
-  let zoom = info.zoom;
+  const [info, setInfo] = useState({ key: resetKey, state: initial ?? NO_ZOOM });
+  let state = info.state;
   if (info.key !== resetKey) {
-    setInfo({ key: resetKey, zoom: 1 });
-    zoom = 1;
+    setInfo({ key: resetKey, state: NO_ZOOM });
+    state = NO_ZOOM;
   }
-  const commit = useCallback((value: number) => {
-    setInfo((prev) => (prev.zoom === value ? prev : { key: prev.key, zoom: value }));
+  const zoom = state.scale;
+  const commit = useCallback((value: ZoomState) => {
+    setInfo((prev) =>
+      prev.state.scale === value.scale && prev.state.x === value.x && prev.state.y === value.y
+        ? prev
+        : { key: prev.key, state: value },
+    );
   }, []);
 
+  // A new page or mode starts at 100 % (the first one, at `initial`).
+  const started = useRef(false);
   useLayoutEffect(() => {
+    if (!started.current) {
+      started.current = true;
+      return;
+    }
     scale.set(1);
     tx.set(0);
     ty.set(0);
@@ -86,12 +100,12 @@ export function usePageZoom({
     onDeactivate: () => {
       'worklet';
       if (isZoomed(scale.get())) {
-        scheduleOnRN(commit, scale.get());
+        scheduleOnRN(commit, { scale: scale.get(), x: tx.get(), y: ty.get() });
       } else {
         scale.set(withTiming(1, { duration: SNAP_MS }));
         tx.set(withTiming(0, { duration: SNAP_MS }));
         ty.set(withTiming(0, { duration: SNAP_MS }));
-        scheduleOnRN(commit, 1);
+        scheduleOnRN(commit, { scale: 1, x: 0, y: 0 });
       }
     },
   });
@@ -145,8 +159,8 @@ export function usePageZoom({
           scale.set(withTiming(1, { duration: SNAP_MS }));
           tx.set(withTiming(0, { duration: SNAP_MS }));
           ty.set(withTiming(0, { duration: SNAP_MS }));
-          latest.current.commit(1);
-        } else latest.current.commit(next.scale);
+          latest.current.commit(NO_ZOOM);
+        } else latest.current.commit(next);
       };
       // Wheel and trackpad send many small steps: render sharper only when they stop.
       if (settle) done();
@@ -172,6 +186,14 @@ export function usePageZoom({
     [apply, current],
   );
   const reset = useCallback(() => apply(NO_ZOOM, true), [apply]);
+  /** Moves or zooms the content to this state (kept inside the limits). */
+  const setZoom = useCallback(
+    (next: ZoomState, settle = true) => {
+      const { box: b, content: c } = latest.current;
+      apply(clampPan({ ...next, scale: Math.max(1, next.scale) }, b, c), settle);
+    },
+    [apply],
+  );
 
   // --------------------------------------------------- computer: wheel, trackpad, keys
   const area = useRef<DomLike | null>(null);
@@ -252,5 +274,5 @@ export function usePageZoom({
   /** Zoomed right now (also in the middle of a gesture). */
   const isZoomedNow = useCallback(() => isZoomed(scale.get()), [scale]);
 
-  return { pinch, move, style, zoom, zoomed, zoomBy, reset, areaRef, isZoomedNow };
+  return { pinch, move, style, zoom, zoomed, state, current, setZoom, zoomBy, reset, areaRef, isZoomedNow };
 }

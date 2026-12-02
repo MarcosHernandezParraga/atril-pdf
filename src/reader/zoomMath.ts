@@ -100,3 +100,56 @@ export function isZoomed(scale: number): boolean {
 export function renderZoom(scale: number): number {
   return isZoomed(scale) ? Math.round(clampZoom(scale) * 4) / 4 : 1;
 }
+
+/** An area and what is shown in it, as used by the zoom. */
+export interface ZoomFrame {
+  box: Size;
+  content: Size;
+}
+
+/**
+ * The same zoom in another area (reading → writing on the page): the page keeps
+ * its size on screen and the point of the page that was in the middle stays in
+ * the middle, so the enlarged passage is still the one in view.
+ */
+export function carryZoom(state: ZoomState, from: ZoomFrame, to: ZoomFrame): ZoomState {
+  if (!isZoomed(state.scale) || from.content.w <= 0 || to.content.w <= 0) return NO_ZOOM;
+  const scale = clampZoom((state.scale * from.content.w) / to.content.w);
+  if (!isZoomed(scale)) return NO_ZOOM;
+  // Point of the page at the centre of the area, as a fraction of the page width.
+  const nx = -state.x / state.scale / from.content.w;
+  const ny = -state.y / state.scale / from.content.w;
+  return clampPan(
+    { scale, x: -scale * nx * to.content.w, y: -scale * ny * to.content.w },
+    to.box,
+    to.content,
+  );
+}
+
+/** A point of the area (from its top-left corner) in content coordinates (from the content's top-left corner). */
+export function screenToContent(
+  state: ZoomState,
+  frame: ZoomFrame,
+  sx: number,
+  sy: number,
+): { x: number; y: number } {
+  return {
+    x: (sx - frame.box.w / 2 - state.x) / state.scale + frame.content.w / 2,
+    y: (sy - frame.box.h / 2 - state.y) / state.scale + frame.content.h / 2,
+  };
+}
+
+/** Where the zoomed content is drawn inside the area. */
+export function contentRect(
+  state: ZoomState,
+  frame: ZoomFrame,
+): { left: number; top: number; width: number; height: number } {
+  const width = frame.content.w * state.scale;
+  const height = frame.content.h * state.scale;
+  return {
+    left: frame.box.w / 2 + state.x - width / 2,
+    top: frame.box.h / 2 + state.y - height / 2,
+    width,
+    height,
+  };
+}

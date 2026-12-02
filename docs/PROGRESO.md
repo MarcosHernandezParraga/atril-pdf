@@ -1,11 +1,15 @@
 # Progreso del proyecto
 
-*Actualizado: 1 de noviembre de 2026 — versión 1.0.4 preparada (1.0.3 publicada)*
+*Actualizado: 2 de diciembre de 2026 — versión 1.0.4 preparada (1.0.3 publicada)*
 
 Este archivo permite retomar el trabajo exactamente donde se dejó. Leyenda: ✅ hecho y probado · 🟡 hecho, falta probar en dispositivo real · ⏳ pendiente.
 
-## Versión 1.0.4: nombre del editor con tildes ✅ (preparada; falta publicarla)
+## Versión 1.0.4: escribir con la página ampliada y nombre del editor con tildes ✅ (preparada; falta publicarla)
 
+- ✅ **Ampliar al escribir** (`src/annotations/AnnotateView.tsx`): el modo escritura usa el mismo zoom que la lectura (`usePageZoom`). Al entrar se conserva la ampliación (`carryZoom` en `zoomMath.ts`: mismo tamaño en pantalla y mismo punto en el centro) y al pulsar «Hecho» vuelve a la lectura igual. Dos dedos amplían; con «Solo lápiz» un dedo mueve la página. Los trazos, el borrador, la selección y el texto pasan por `screenToContent`; el editor de pentagramas e imágenes y el cuadro de texto se dibujan a tamaño de pantalla (`contentRect`). La página se dibuja más nítida al ampliar (`RenderZoomContext`).
+- ✅ **Web:** `touch-action: none` en la zona de escritura mediante `StyleSheet` (el estilo en línea no se aplicaba y el navegador mandaba `pointercancel` al primer movimiento del dedo: cortaba trazos y arrastres).
+- ✅ **Barra de escritura** (`AnnotationToolbar.tsx`) sin desplazamiento horizontal: dos grupos que pasan a dos filas en pantallas estrechas; nombres bajo los iconos desde 600 px de ancho; colores y grosores en el botón «Color». La lectura deja sitio a la altura real de la barra.
+- Pruebas (navegador simulando toques): ampliar al leer → escribir (474 %) → trazo bajo el lápiz → dedo mueve con «Solo lápiz» → pellizco reduce y amplía → nuevo trazo bajo el lápiz → «Hecho» sigue ampliado; barra completa en 390×844, 360×740 y 844×390. 🟡 Falta probarlo en iPad, iPhone y Android reales.
 - La cuenta de la Microsoft Store se cambió a «Marcos Hernández Párraga» mientras la 1.0.3 quitaba las tildes del paquete, así que volvían a no coincidir. Ahora todo usa el mismo nombre con tildes: app, cuenta y paquetes (`publisher` en `src/config/identity.json`). Comprobado en el `AppxManifest.xml` del paquete fabricado por GitHub.
 
 ## Versión 1.0.3: Microsoft Store ✅ (publicada)

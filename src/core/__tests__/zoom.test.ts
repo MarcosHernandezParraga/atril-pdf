@@ -1,13 +1,16 @@
 // Copyright (c) 2026 Marcos Hernández Párraga. Licensed under the MIT License.
 import {
+  carryZoom,
   clampPan,
   clampZoom,
+  contentRect,
   isZoomed,
   MAX_ZOOM,
   NO_ZOOM,
   panLimit,
   pinchState,
   renderZoom,
+  screenToContent,
   zoomAt,
 } from '../../reader/zoomMath';
 
@@ -69,5 +72,39 @@ describe('page zoom', () => {
     expect(renderZoom(1.6)).toBe(1.5);
     expect(renderZoom(2.2)).toBe(2.25);
     expect(renderZoom(9)).toBe(MAX_ZOOM);
+  });
+});
+
+describe('zoom while writing on the page', () => {
+  const reading = { box: { w: 1000, h: 800 }, content: { w: 560, h: 800 } };
+  const writing = { box: { w: 984, h: 640 }, content: { w: 448, h: 640 } };
+
+  it('keeps the page size on screen and the same passage in the middle', () => {
+    const zoomed = clampPan({ scale: 2.5, x: 300, y: 500 }, reading.box, reading.content);
+    const s = carryZoom(zoomed, reading, writing);
+    // Same width of the page on screen.
+    expect(s.scale * writing.content.w).toBeCloseTo(zoomed.scale * reading.content.w, 6);
+    // The page point in the middle of the reading area is in the middle of the writing area.
+    const fromPoint = screenToContent(zoomed, reading, reading.box.w / 2, reading.box.h / 2);
+    const toPoint = screenToContent(s, writing, writing.box.w / 2, writing.box.h / 2);
+    expect(toPoint.x / writing.content.w).toBeCloseTo(fromPoint.x / reading.content.w, 6);
+    expect(toPoint.y / writing.content.w).toBeCloseTo(fromPoint.y / reading.content.w, 6);
+  });
+
+  it('a page that is not zoomed stays whole', () => {
+    expect(carryZoom(NO_ZOOM, reading, writing)).toEqual(NO_ZOOM);
+  });
+
+  it('converts a touch on the screen to the point of the page under it', () => {
+    const s = { scale: 2, x: -100, y: 50 };
+    const r = contentRect(s, writing);
+    expect(r.width).toBe(896);
+    // The top-left corner of the page on screen is the page point (0, 0).
+    const p = screenToContent(s, writing, r.left, r.top);
+    expect(p.x).toBeCloseTo(0, 6);
+    expect(p.y).toBeCloseTo(0, 6);
+    const q = screenToContent(s, writing, r.left + r.width, r.top + r.height);
+    expect(q.x).toBeCloseTo(writing.content.w, 6);
+    expect(q.y).toBeCloseTo(writing.content.h, 6);
   });
 });

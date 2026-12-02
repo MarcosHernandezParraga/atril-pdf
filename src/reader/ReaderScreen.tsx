@@ -36,7 +36,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AnnotateView, DEFAULT_TOOL_STATE, type ToolState } from '../annotations/AnnotateView';
+import {
+  AnnotateView,
+  DEFAULT_TOOL_STATE,
+  type FrameZoom,
+  type ToolState,
+} from '../annotations/AnnotateView';
 import { AnnotationToolbar } from '../annotations/AnnotationToolbar';
 import type { KeyAction } from '../core/keymap';
 import {
@@ -83,7 +88,7 @@ import {
   removePageCommand,
 } from './pageEditing';
 import { usePageZoom } from './usePageZoom';
-import { renderZoom } from './zoomMath';
+import { carryZoom, renderZoom } from './zoomMath';
 
 const BAR_HIDE_MS = 4000;
 
@@ -141,6 +146,11 @@ export function ReaderScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [hint, setHint] = useState(false);
   const [annotating, setAnnotating] = useState(false);
+  // Zoom carried from reading into writing mode and back, for the same page.
+  const [annotateEntry, setAnnotateEntry] = useState<(FrameZoom & { pageId: string }) | null>(null);
+  const annotateExit = useRef<(FrameZoom & { pageId: string }) | null>(null);
+  // Height of the writing toolbar (it uses more rows on narrow screens).
+  const [toolbarHeight, setToolbarHeight] = useState(88);
   const [showAnnotations, setShowAnnotations] = useState(true);
   const [tools, setTools] = useState<ToolState>(DEFAULT_TOOL_STATE);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -413,12 +423,40 @@ export function ReaderScreen() {
     reset: resetZoom,
     areaRef: zoomAreaRef,
     isZoomedNow,
+    current: zoomCurrent,
+    setZoom: zoomSet,
   } = usePageZoom({
     box: zoomBox,
     content: zoomContent,
     enabled: !annotating && Boolean(model),
     resetKey: `${currentId}|${effectiveMode}|${isContinuous ? continuousPage : stopIndex}|${size.width}x${size.height}`,
   });
+
+  // Writing on the page keeps the passage that was enlarged while reading…
+  const startAnnotating = () => {
+    annotateExit.current = null;
+    setAnnotateEntry(
+      singlePage && isZoomedNow()
+        ? { pageId: singlePage.id, box: zoomBox, content: zoomContent, state: zoomCurrent() }
+        : null,
+    );
+    setAnnotating(true);
+  };
+  // …and going back to reading keeps the one enlarged while writing.
+  const wasAnnotating = useRef(false);
+  useEffect(() => {
+    if (annotating) {
+      wasAnnotating.current = true;
+      return;
+    }
+    if (!wasAnnotating.current) return;
+    wasAnnotating.current = false;
+    const back = annotateExit.current;
+    annotateExit.current = null;
+    if (back && singlePage && back.pageId === singlePage.id) {
+      zoomSet(carryZoom(back.state, back, { box: zoomBox, content: zoomContent }));
+    }
+  }, [annotating, singlePage, zoomBox, zoomContent, zoomSet]);
 
   // Mouse wheel on desktop (page modes; the continuous mode scrolls natively).
   useEffect(() => {
@@ -713,7 +751,7 @@ export function ReaderScreen() {
   const canUndo = (history?.past.length ?? 0) > 0;
   const canRedo = (history?.future.length ?? 0) > 0;
   const annotatedPage = annotating && currentStop?.kind === 'page' ? pages[currentStop.page] : undefined;
-  const toolbarSpace = annotating ? 96 : 0;
+  const toolbarSpace = annotating ? toolbarHeight + 8 : 0;
 
   const renderStop = (stop: Stop) => (
     <StopView
@@ -792,6 +830,10 @@ export function ReaderScreen() {
                   }
                   selectedId={selectedObject}
                   onSelect={setSelectedObject}
+                  entryZoom={annotateEntry?.pageId === annotatedPage.id ? annotateEntry : null}
+                  onZoomChange={(z) => {
+                    annotateExit.current = { ...z, pageId: annotatedPage.id };
+                  }}
                 />
               </View>
             ) : isContinuous ? (
@@ -949,7 +991,7 @@ export function ReaderScreen() {
                       icon="draw"
                       label={t('reader.annotate')}
                       color="#FFFFFF"
-                      onPress={() => setAnnotating(true)}
+                      onPress={startAnnotating}
                       testID="reader-annotate"
                     />
                     <IconButton
@@ -1113,6 +1155,7 @@ export function ReaderScreen() {
               onRedo={redo}
               onClose={() => setAnnotating(false)}
               bottom={insets.bottom + 8}
+              onHeight={setToolbarHeight}
             />
           ) : null}
 

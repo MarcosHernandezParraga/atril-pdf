@@ -4,6 +4,9 @@
 // "move" for the staves and images placed on the page.
 // The finger can be excluded ("stylus only") so only the pencil writes and the
 // palm resting on the screen never leaves marks.
+// The page can be zoomed while writing (it starts with the zoom used while
+// reading): two fingers zoom and move it; with "stylus only", one finger moves
+// it too; on a computer, Ctrl + wheel zooms and the wheel moves it.
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -13,8 +16,10 @@ import {
   PointerType,
   useCompetingGestures,
   usePanGesture,
+  useSimultaneousGestures,
   useTapGesture,
 } from 'react-native-gesture-handler';
+import Animated from 'react-native-reanimated';
 
 import { newId } from '../core/ids';
 import {
@@ -29,7 +34,17 @@ import { pageToView, viewScale, viewToPage } from '../core/pageTransform';
 import type { DisplayFilter, InputMode } from '../settings/defaults';
 import { RADIUS, SPACING, useTheme } from '../theme';
 import { IconButton } from '../ui/primitives';
-import { fitWidth, PageView, pageHeightForWidth } from '../reader/PageView';
+import { fitWidth, PageView, pageHeightForWidth, RenderZoomContext } from '../reader/PageView';
+import { usePageZoom } from '../reader/usePageZoom';
+import {
+  carryZoom,
+  contentRect,
+  NO_ZOOM,
+  renderZoom,
+  screenToContent,
+  type ZoomFrame,
+  type ZoomState,
+} from '../reader/zoomMath';
 import { InkCanvas } from './AnnotationLayer';
 import { ObjectEditor } from './ObjectEditor';
 import { duplicateObject, isPlacedObject, objectHit, type PlacedObject } from './objects';
@@ -71,6 +86,9 @@ interface Editing {
   isNew: boolean;
 }
 
+/** Zoom of the page in an area (to start with it, or to give it back). */
+export type FrameZoom = ZoomFrame & { state: ZoomState };
+
 export function AnnotateView({
   page,
   annotations,
@@ -85,6 +103,8 @@ export function AnnotateView({
   onUpdate,
   selectedId,
   onSelect,
+  entryZoom,
+  onZoomChange,
 }: {
   page: PageRef;
   annotations: Annotation[];
@@ -100,19 +120,42 @@ export function AnnotateView({
   /** Staff or image selected with the "move" tool. */
   selectedId: string | null;
   onSelect: (id: string | null) => void;
+  /** Zoom used while reading, to keep the same passage enlarged. */
+  entryZoom?: FrameZoom | null;
+  /** The zoom when it changes (to keep it when going back to reading). */
+  onZoomChange?: (zoom: FrameZoom) => void;
 }) {
   const { t } = useTranslation();
   const theme = useTheme();
   const w = fitWidth(page, boxWidth, boxHeight);
   const h = pageHeightForWidth(page, w);
   const scale = viewScale(page, w);
+  const frame = useMemo<ZoomFrame>(
+    () => ({ box: { w: boxWidth, h: boxHeight }, content: { w, h } }),
+    [boxWidth, boxHeight, w, h],
+  );
+  const [initialZoom] = useState(() => (entryZoom ? carryZoom(entryZoom.state, entryZoom, frame) : NO_ZOOM));
+  const zoomer = usePageZoom({
+    box: frame.box,
+    content: frame.content,
+    enabled: true,
+    resetKey: page.id,
+    initial: initialZoom,
+  });
+  const zoomState = zoomer.state;
+  const reportZoom = useEffectEvent(() => onZoomChange?.({ ...frame, state: zoomState }));
+  useEffect(() => reportZoom(), [zoomState]);
+  /** A point of the area (where the finger or the pencil is) on the page as shown unzoomed. */
+  const toView = (x: number, y: number) => screenToContent(zoomer.current(), frame, x, y);
   const [live, setLive] = useState<InkPoint[]>([]);
   const [erasing, setErasing] = useState<string[]>([]);
   const [editing, setEditing] = useState<Editing | null>(null);
-  const ignore = useRef(false);
   const points = useRef<InkPoint[]>([]);
   const erased = useRef<Set<string>>(new Set());
   const raf = useRef<number | null>(null);
+  // What the current one-finger (or pencil, or mouse) movement does.
+  const action = useRef<'draw' | 'move' | 'none'>('none');
+  const moveStart = useRef<ZoomState>(NO_ZOOM);
 
   const inks = useMemo(() => annotations.filter((a): a is InkAnnotation => a.type === 'ink'), [annotations]);
   const texts = useMemo(
@@ -157,7 +200,7 @@ export function AnnotateView({
 
   const eraseAt = (x: number, y: number) => {
     const p = viewToPage(page, w, { x, y });
-    const hits = strokesHit(inks, p.x, p.y, 10 / scale);
+    const hits = strokesHit(inks, p.x, p.y, 10 / (scale * zoomer.current().scale));
     let changed = false;
     for (const id of hits) {
       if (!erased.current.has(id)) {
@@ -169,35 +212,66 @@ export function AnnotateView({
   };
 
   const drawing = tools.tool !== 'text' && tools.tool !== 'select';
+  const clearStroke = () => {
+    points.current = [];
+    setLive([]);
+    erased.current = new Set();
+    setErasing([]);
+  };
   const pan = usePanGesture({
     runOnJS: true,
-    enabled: drawing,
-    minDistance: 0,
+    enabled: drawing || zoomer.zoomed,
+    // Writing starts at the first touch; with the text and "move" tools a
+    // small movement is needed, so that a tap still places text or selects.
+    minDistance: drawing ? 0 : 8,
     maxPointers: 1,
     onBegin: (e) => {
-      ignore.current = !pointerAllowed(inputMode, e.pointerType);
-      if (ignore.current) return;
+      if (!drawing || !pointerAllowed(inputMode, e.pointerType)) {
+        // The finger with "stylus only", or a tool that does not draw: it moves the enlarged page.
+        action.current = zoomer.isZoomedNow() ? 'move' : 'none';
+        moveStart.current = zoomer.current();
+        return;
+      }
+      action.current = 'draw';
+      const p = toView(e.x, e.y);
       if (tools.tool === 'eraser') {
         erased.current = new Set();
-        eraseAt(e.x, e.y);
+        eraseAt(p.x, p.y);
         return;
       }
       const pressure = e.pointerType === PointerType.STYLUS && e.stylusData ? e.stylusData.pressure : 0.5;
-      points.current = [[e.x, e.y, pressure]];
+      points.current = [[p.x, p.y, pressure]];
       flushLive();
     },
     onUpdate: (e) => {
-      if (ignore.current) return;
+      if (action.current === 'move') {
+        const s = moveStart.current;
+        zoomer.setZoom({ scale: s.scale, x: s.x + e.translationX, y: s.y + e.translationY }, false);
+        return;
+      }
+      if (action.current !== 'draw') return;
+      const p = toView(e.x, e.y);
       if (tools.tool === 'eraser') {
-        eraseAt(e.x, e.y);
+        eraseAt(p.x, p.y);
         return;
       }
       const pressure = e.pointerType === PointerType.STYLUS && e.stylusData ? e.stylusData.pressure : 0.5;
-      points.current.push([e.x, e.y, pressure]);
+      points.current.push([p.x, p.y, pressure]);
       flushLive();
     },
-    onFinalize: () => {
-      if (ignore.current) return;
+    onFinalize: (e) => {
+      const done = action.current;
+      action.current = 'none';
+      if (done === 'move') {
+        zoomer.setZoom(zoomer.current(), true);
+        return;
+      }
+      if (done !== 'draw') return;
+      // A second finger arrived: the page is being zoomed, nothing is written.
+      if (e.canceled) {
+        clearStroke();
+        return;
+      }
       if (tools.tool === 'eraser') {
         const ids = [...erased.current];
         erased.current = new Set();
@@ -236,10 +310,11 @@ export function AnnotateView({
     maxDistance: 10,
     onActivate: (e) => {
       if (!pointerAllowed(inputMode === 'off' ? 'both' : inputMode, e.pointerType)) return;
-      const p = viewToPage(page, w, { x: e.x, y: e.y });
+      const v = toView(e.x, e.y);
+      const p = viewToPage(page, w, v);
       if (selecting) {
         // Touch a staff or an image to select it; touch elsewhere to unselect.
-        onSelect(objectHit(objects, p.x, p.y, 10 / scale)?.id ?? null);
+        onSelect(objectHit(objects, p.x, p.y, 10 / (scale * zoomer.current().scale))?.id ?? null);
         return;
       }
       commit();
@@ -268,7 +343,9 @@ export function AnnotateView({
     },
   });
 
-  const gestures = useCompetingGestures(pan, tap);
+  // Two fingers zoom and move the page at any moment (writing stops).
+  const drawOrTap = useCompetingGestures(pan, tap);
+  const gestures = useSimultaneousGestures(zoomer.pinch, drawOrTap);
 
   // (React Compiler memoises this; no manual useMemo needed.)
   const livePath = (() => {
@@ -292,44 +369,65 @@ export function AnnotateView({
     ...(editing && !editing.isNew ? [editing.ann.id] : []),
     ...(draft ? [draft.id] : []),
   ]);
-  const editPos = editing ? pageToView(page, w, { x: editing.ann.x, y: editing.ann.y }) : null;
+  // The staff/image editor and the text box go over the zoomed page at their
+  // real size on screen (their buttons do not grow with the zoom).
+  const onScreen = contentRect(zoomState, frame);
+  const shownW = w * zoomState.scale;
+  const shownH = h * zoomState.scale;
+  const shownScale = scale * zoomState.scale;
+  const editPos = editing ? pageToView(page, shownW, { x: editing.ann.x, y: editing.ann.y }) : null;
   const setEdit = (patch: Partial<TextAnnotation>) =>
     setEditing((e) => (e ? { ...e, ann: { ...e.ann, ...patch } } : e));
 
   return (
-    <View style={styles.center} testID="annotate-view">
-      <View style={{ width: w, height: h }}>
-        <PageView
-          page={page}
-          width={w}
-          filter={filter}
-          brightness={brightness}
-          annotations={annotations}
-          hiddenIds={hidden}
-        />
-        <GestureDetector gesture={gestures}>
-          <View
-            testID="annotate-surface"
-            style={[
-              StyleSheet.absoluteFill,
-              Platform.OS === 'web'
-                ? ({
-                    cursor: tools.tool === 'text' ? 'text' : selecting ? 'default' : 'crosshair',
-                    touchAction: 'none',
-                  } as object)
-                : null,
-            ]}
-            collapsable={false}
-          >
+    <View style={[styles.area, { width: boxWidth, height: boxHeight }]} testID="annotate-view">
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.center, zoomer.style]}>
+        <RenderZoomContext.Provider value={renderZoom(zoomer.zoom)}>
+          <View style={{ width: w, height: h }}>
+            <PageView
+              page={page}
+              width={w}
+              filter={filter}
+              brightness={brightness}
+              annotations={annotations}
+              hiddenIds={hidden}
+            />
             <InkCanvas paths={livePath} width={w} height={h} />
+            {/* The page as it is shown on screen. */}
+            <View testID="annotate-surface" style={StyleSheet.absoluteFill} />
           </View>
-        </GestureDetector>
+        </RenderZoomContext.Provider>
+      </Animated.View>
+      {/* The browser must not scroll or zoom the page with the fingers: the app does it. */}
+      <GestureDetector gesture={gestures} touchAction="none">
+        <View
+          testID="annotate-area"
+          style={[
+            StyleSheet.absoluteFill,
+            styles.noBrowserGestures,
+            Platform.OS === 'web'
+              ? ({ cursor: tools.tool === 'text' ? 'text' : selecting ? 'default' : 'crosshair' } as object)
+              : null,
+          ]}
+          collapsable={false}
+        />
+      </GestureDetector>
+      <View
+        pointerEvents="box-none"
+        style={{
+          position: 'absolute',
+          left: onScreen.left,
+          top: onScreen.top,
+          width: shownW,
+          height: shownH,
+        }}
+      >
         {selected ? (
           <ObjectEditor
             key={selected.id}
             page={page}
-            viewWidth={w}
-            viewHeight={h}
+            viewWidth={shownW}
+            viewHeight={shownH}
             object={selected}
             draft={draft?.id === selected.id ? draft : null}
             onDraft={setDraft}
@@ -350,7 +448,7 @@ export function AnnotateView({
           />
         ) : null}
         {editing && editPos ? (
-          <View style={[styles.editor, { left: Math.min(editPos.x, w - 160), top: editPos.y }]}>
+          <View style={[styles.editor, { left: Math.min(editPos.x, shownW - 160), top: editPos.y }]}>
             <View style={[styles.editBar, { backgroundColor: theme.overlay }]}>
               <IconButton
                 icon="format-font-size-decrease"
@@ -414,8 +512,8 @@ export function AnnotateView({
                 styles.input,
                 {
                   color: editing.ann.color,
-                  fontSize: editing.ann.fontSize * scale,
-                  lineHeight: editing.ann.fontSize * scale * 1.3,
+                  fontSize: editing.ann.fontSize * shownScale,
+                  lineHeight: editing.ann.fontSize * shownScale * 1.3,
                   fontWeight: editing.ann.bold ? '700' : '400',
                   borderColor: theme.accent,
                   minWidth: 160,
@@ -425,12 +523,36 @@ export function AnnotateView({
           </View>
         ) : null}
       </View>
+      {zoomer.zoomed ? (
+        // Zoom level; pressing it shows the whole page again.
+        <View style={[styles.zoomPill, { backgroundColor: theme.overlay }]}>
+          <IconButton
+            icon="magnify-minus-outline"
+            label={`${Math.round(zoomer.zoom * 100)} %`}
+            showLabel
+            color="#FFFFFF"
+            size={20}
+            onPress={zoomer.reset}
+            testID="annotate-zoom-reset"
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  area: { overflow: 'hidden', alignSelf: 'center' },
+  // Web: the browser must not scroll or zoom with the fingers (the app does it).
+  noBrowserGestures: Platform.OS === 'web' ? ({ touchAction: 'none' } as object) : {},
+  center: { alignItems: 'center', justifyContent: 'center' },
+  zoomPill: {
+    position: 'absolute',
+    right: SPACING.md,
+    bottom: SPACING.md,
+    borderRadius: RADIUS.pill,
+    paddingHorizontal: SPACING.xs,
+  },
   editor: { position: 'absolute' },
   editBar: {
     position: 'absolute',

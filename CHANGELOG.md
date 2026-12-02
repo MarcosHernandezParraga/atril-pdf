@@ -1,9 +1,15 @@
 # Registro de cambios / Changelog
 
-## [1.0.4] — 2026-11-01
+## [1.0.4] — 2026-12-02
 
 ### Corregido
+- **Escribir con la página ampliada:** al pulsar el lápiz, la página ya no vuelve a su tamaño normal. Se queda ampliada donde estabas y escribes justo en esa zona. Al pulsar «Hecho», la lectura sigue en la misma zona ampliada.
+- **Mientras escribes** puedes ampliar o reducir la página con **dos dedos**, y con **«Solo lápiz»** activado **un dedo mueve la página** (el lápiz sigue escribiendo). El botón con el porcentaje la devuelve a su tamaño normal.
+- **Versión web (iPad, tabletas, móviles):** el navegador cortaba los trazos hechos con el dedo o el lápiz al poco de empezar. Ya no.
 - **Microsoft Store:** el nombre del editor de los paquetes vuelve a ser «Marcos Hernández Párraga», con tildes, igual que el nombre de la cuenta de la tienda, que ahora lo tiene así. Es el mismo nombre en la app, en la cuenta y en los paquetes.
+
+### Cambiado
+- **Barra de escritura** más compacta: se ajusta al ancho de la pantalla, sin tener que desplazarla para llegar a «Hecho». En el móvil ocupa dos filas de iconos; en la tableta y el ordenador, una fila con sus nombres. Los colores y grosores se abren con el botón **Color**.
 
 ## [1.0.3] — 2026-11-01
 
