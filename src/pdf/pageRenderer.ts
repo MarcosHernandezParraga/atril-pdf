@@ -8,6 +8,7 @@ import { Platform } from 'react-native';
 
 import type { GrayImage } from '../core/contentDetection';
 import type { PageRef, Size } from '../core/model';
+import { RenderQueue, type Want } from '../core/renderQueue';
 import type { SourceRow } from '../db/schema';
 import type { StorageAdapter } from '../storage/types';
 import { LruCache, widthBucket } from './lru';
@@ -39,9 +40,14 @@ function savedPageSizes(json: string): Size[] | undefined {
   }
 }
 
+function placeOf(page: Extract<PageRef, { kind: 'pdf' }>): string {
+  return `${page.sourceId}:${page.pageIndex}`;
+}
+
 export class PageRenderer {
   private handles = new Map<string, Promise<PdfDocumentHandle>>();
-  private inflight = new Map<string, Promise<RenderedPage>>();
+  /** Pages waiting to be drawn, the one on screen first. */
+  private queue = new RenderQueue<RenderedPage>();
   private images: LruCache<string, RenderedPage>;
   private grays = new LruCache<string, GrayImage>(24);
   private imageSources = new LruCache<string, RenderedPage>(32, (_k, v) => revoke(v.uri));
@@ -108,25 +114,57 @@ export class PageRenderer {
     return undefined;
   }
 
-  async render(page: PageRef, widthPx: number): Promise<RenderedPage | null> {
+  /**
+   * The rendering of this page closest in width to `widthPx`, whatever its size:
+   * shown for a moment while the exact one is being prepared (instead of a blank page).
+   */
+  peekNearest(page: PageRef, widthPx: number): RenderedPage | undefined {
+    if (page.kind !== 'pdf') return this.peek(page, widthPx);
+    const prefix = `${page.sourceId}:${page.pageIndex}:`;
+    let best: string | undefined;
+    let bestDistance = Infinity;
+    for (const k of this.images.keys()) {
+      if (!k.startsWith(prefix)) continue;
+      const d = Math.abs(Number(k.slice(prefix.length)) - widthPx);
+      if (d < bestDistance) {
+        bestDistance = d;
+        best = k;
+      }
+    }
+    return best ? this.images.get(best) : undefined;
+  }
+
+  /**
+   * Draws a page at this width. `want` says who asks (see `Want`): a page on
+   * screen calls `release` when it goes away, so that it is not drawn for nothing.
+   */
+  async render(page: PageRef, widthPx: number, want: Want = 'always'): Promise<RenderedPage | null> {
     const k = this.key(page, widthPx);
     if (!k) return null;
     if (page.kind === 'image') return this.renderImageSource(page.sourceId, k);
     if (page.kind !== 'pdf') return null;
     const cached = this.images.get(k);
     if (cached) return cached;
-    let p = this.inflight.get(k);
-    if (!p) {
-      p = (async () => {
-        const h = await this.handleFor(page.sourceId);
-        const r = await h.render(page.pageIndex, widthBucket(widthPx));
-        this.images.set(k, r);
-        return r;
-      })();
-      this.inflight.set(k, p);
-      p.finally(() => this.inflight.delete(k)).catch(() => undefined);
-    }
-    return p;
+    return this.queue.request(k, placeOf(page), want, async () => {
+      const ready = this.images.get(k);
+      if (ready) return ready;
+      const h = await this.handleFor(page.sourceId);
+      const r = await h.render(page.pageIndex, widthBucket(widthPx));
+      this.images.set(k, r);
+      return r;
+    });
+  }
+
+  /** A page on screen that asked for this drawing has gone away. */
+  release(page: PageRef, widthPx: number): void {
+    if (page.kind !== 'pdf') return;
+    const k = this.key(page, widthPx);
+    if (k) this.queue.release(k);
+  }
+
+  /** The pages of the score being read and the one on screen (`null`: none open). */
+  setFocus(pages: PageRef[] | null, index = -1): void {
+    this.queue.setFocus(pages ? pages.map((p, i) => (p.kind === 'pdf' ? placeOf(p) : `#${i}`)) : null, index);
   }
 
   /** Thumbnail already available (synchronous), or undefined. */
@@ -188,7 +226,7 @@ export class PageRenderer {
     void (async () => {
       for (const p of pages) {
         try {
-          await this.render(p, widthPx);
+          await this.render(p, widthPx, 'ahead');
         } catch {
           // ignored: the page will show an error when it becomes visible
         }

@@ -83,11 +83,12 @@ function usePageImage(page: PageRef, pixelWidth: number, thumbnail = false): Ren
   useEffect(() => {
     if (cached || pixelWidth <= 0) return;
     let alive = true;
-    (thumbnail ? renderer.renderThumb(page, pixelWidth) : renderer.render(page, pixelWidth))
+    (thumbnail ? renderer.renderThumb(page, pixelWidth) : renderer.render(page, pixelWidth, 'screen'))
       .then((r) => alive && r && setLoaded({ page, width: pixelWidth, img: r }))
       .catch(() => alive && setLoaded({ page, width: pixelWidth, img: 'error' }));
     return () => {
       alive = false;
+      if (!thumbnail) renderer.release(page, pixelWidth);
     };
   }, [renderer, page, pixelWidth, cached, thumbnail]);
   if (cached) return cached;
@@ -192,11 +193,20 @@ export const PageView = memo(function PageView({
 
   const isRaster = page.kind === 'pdf' || page.kind === 'image';
   const sharp = usePageImage(page, isRaster ? pixelWidth : 0, thumbnail);
-  // While the sharper (zoomed) image is being prepared, keep showing the normal one.
-  const img =
+  // While the sharper (zoomed) image is being prepared, keep showing the normal
+  // one, or else the last one shown of this page: never a blank page in between.
+  const [shown, setShown] = useState<{ page: PageRef; img: RenderedPage } | null>(null);
+  const renderer = getServices().renderer;
+  const ready =
     sharp ??
-    (isRaster && pixelWidth !== basePixelWidth ? getServices().renderer.peek(page, basePixelWidth) : null) ??
+    (isRaster && pixelWidth !== basePixelWidth ? renderer.peek(page, basePixelWidth) : null) ??
+    // Another size of this page already prepared (e.g. for another view mode).
+    (isRaster && !thumbnail ? renderer.peekNearest(page, pixelWidth) : null) ??
     null;
+  if (ready && ready !== 'error' && (shown?.img !== ready || shown.page !== page)) {
+    setShown({ page, img: ready });
+  }
+  const img = ready ?? (shown?.page === page ? shown.img : null);
 
   let content: React.ReactNode;
   if (page.kind === 'blank') {

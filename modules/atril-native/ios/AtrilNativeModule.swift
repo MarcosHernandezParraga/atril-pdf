@@ -115,13 +115,15 @@ final class PdfStore {
   func render(_ handle: String, _ index: Int, _ widthPx: Int) throws -> [String: Any] {
     let doc = try get(handle)
     let (w, h) = try targetSize(doc, index, widthPx)
-    let out = cacheDir.appendingPathComponent("\(doc.fingerprint)-\(index)-\(w).png")
+    // JPEG at 95 %: looks the same as PNG, and is saved and read many times faster
+    // (scanned conductor scores took seconds per page as PNG).
+    let out = cacheDir.appendingPathComponent("\(doc.fingerprint)-\(index)-\(w).jpg")
     if FileManager.default.fileExists(atPath: out.path) {
       try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: out.path)
       return ["uri": out.absoluteString, "width": w, "height": h]
     }
     let image = try draw(doc, index, w, h)
-    guard let data = image.pngData() else { throw PdfInvalidException() }
+    guard let data = image.jpegData(compressionQuality: 0.95) else { throw PdfInvalidException() }
     try data.write(to: out, options: .atomic)
     return ["uri": out.absoluteString, "width": w, "height": h]
   }

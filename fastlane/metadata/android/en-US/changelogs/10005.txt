@@ -1,0 +1,1 @@
+Two-finger zoom without jumps or flashes. The look-ahead strip shows only the first system of the next page again. Heavy conductor scores are faster.

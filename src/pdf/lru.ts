@@ -50,6 +50,11 @@ export class LruCache<K, V> {
     return this.map.size;
   }
 
+  /** Keys currently stored (without changing their order). */
+  keys(): K[] {
+    return [...this.map.keys()];
+  }
+
   setCapacity(n: number): void {
     this.capacity = Math.max(1, n);
     while (this.map.size > this.capacity) {

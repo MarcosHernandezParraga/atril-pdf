@@ -10,7 +10,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
-import { usePanGesture, usePinchGesture } from 'react-native-gesture-handler';
+import { usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 import { useAnimatedStyle, useSharedValue, withDecay, withTiming } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 
@@ -51,7 +51,11 @@ export function usePageZoom({
   const scale = useSharedValue(initial?.scale ?? 1);
   const tx = useSharedValue(initial?.x ?? 0);
   const ty = useSharedValue(initial?.y ?? 0);
-  const start = useSharedValue({ scale: 1, x: 0, y: 0, fx: 0, fy: 0, k0: 1 });
+  // Where the current pinch started (n: fingers on the screen at that moment).
+  const start = useSharedValue({ scale: 1, x: 0, y: 0, fx: 0, fy: 0, k0: 1, n: 2 });
+  // One-finger move: page position minus the finger's displacement.
+  const moveBase = useSharedValue({ x: 0, y: 0 });
+  const pinching = useSharedValue(false);
 
   // Zoom known by React (final value of each gesture), reset with `resetKey`.
   const [info, setInfo] = useState({ key: resetKey, state: initial ?? NO_ZOOM });
@@ -87,11 +91,36 @@ export function usePageZoom({
     enabled,
     onActivate: (e) => {
       'worklet';
-      start.set({ scale: scale.get(), x: tx.get(), y: ty.get(), fx: e.focalX, fy: e.focalY, k0: e.scale });
+      pinching.set(true);
+      start.set({
+        scale: scale.get(),
+        x: tx.get(),
+        y: ty.get(),
+        fx: e.focalX,
+        fy: e.focalY,
+        k0: e.scale,
+        n: e.numberOfPointers,
+      });
     },
     onUpdate: (e) => {
       'worklet';
       const s = start.get();
+      // A finger lifted or added: the centre of the fingers jumps (to the finger
+      // left on the screen). Carry on from where the page is, without moving it.
+      if (e.numberOfPointers !== s.n) {
+        start.set({
+          scale: scale.get(),
+          x: tx.get(),
+          y: ty.get(),
+          fx: e.focalX,
+          fy: e.focalY,
+          k0: e.scale,
+          n: e.numberOfPointers,
+        });
+        return;
+      }
+      // With a single finger there is no pinch (and its scale is not reliable).
+      if (e.numberOfPointers < 2) return;
       const n = pinchState(s, e.scale / (s.k0 || 1), s.fx, s.fy, e.focalX, e.focalY, box, content);
       scale.set(n.scale);
       tx.set(n.x);
@@ -99,6 +128,7 @@ export function usePageZoom({
     },
     onDeactivate: () => {
       'worklet';
+      pinching.set(false);
       if (isZoomed(scale.get())) {
         scheduleOnRN(commit, { scale: scale.get(), x: tx.get(), y: ty.get() });
       } else {
@@ -111,19 +141,26 @@ export function usePageZoom({
   });
 
   // One finger moves the zoomed page (with a little inertia when released).
+  // It works together with the pinch: a second finger can land while the first
+  // one is moving, and the zoom starts without the page jumping.
   const move = usePanGesture({
     enabled: enabled && zoomed,
     maxPointers: 1,
     minDistance: 4,
-    onActivate: () => {
+    onActivate: (e) => {
       'worklet';
-      start.set({ scale: scale.get(), x: tx.get(), y: ty.get(), fx: 0, fy: 0, k0: 1 });
+      moveBase.set({ x: tx.get() - e.translationX, y: ty.get() - e.translationY });
     },
     onUpdate: (e) => {
       'worklet';
-      const s = start.get();
+      if (pinching.get()) {
+        // The pinch moves the page: carry on from wherever it leaves it.
+        moveBase.set({ x: tx.get() - e.translationX, y: ty.get() - e.translationY });
+        return;
+      }
+      const b = moveBase.get();
       const n = clampPan(
-        { scale: scale.get(), x: s.x + e.translationX, y: s.y + e.translationY },
+        { scale: scale.get(), x: b.x + e.translationX, y: b.y + e.translationY },
         box,
         content,
       );
@@ -132,11 +169,16 @@ export function usePageZoom({
     },
     onDeactivate: (e) => {
       'worklet';
+      // Interrupted (a second finger landed, the pinch takes over): no glide.
+      if (e.canceled || pinching.get()) return;
       const lim = panLimit(scale.get(), box, content);
       tx.set(withDecay({ velocity: e.velocityX, clamp: [-lim.x, lim.x] }));
       ty.set(withDecay({ velocity: e.velocityY, clamp: [-lim.y, lim.y] }));
     },
   });
+
+  /** Pinch and one-finger move, working together. */
+  const gesture = useSimultaneousGestures(pinch, move);
 
   const style = useAnimatedStyle(() => ({
     transform: [{ translateX: tx.get() }, { translateY: ty.get() }, { scale: scale.get() }],
@@ -274,5 +316,19 @@ export function usePageZoom({
   /** Zoomed right now (also in the middle of a gesture). */
   const isZoomedNow = useCallback(() => isZoomed(scale.get()), [scale]);
 
-  return { pinch, move, style, zoom, zoomed, state, current, setZoom, zoomBy, reset, areaRef, isZoomedNow };
+  return {
+    pinch,
+    move,
+    gesture,
+    style,
+    zoom,
+    zoomed,
+    state,
+    current,
+    setZoom,
+    zoomBy,
+    reset,
+    areaRef,
+    isZoomedNow,
+  };
 }

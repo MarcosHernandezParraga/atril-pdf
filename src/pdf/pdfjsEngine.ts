@@ -112,11 +112,18 @@ async function renderToCanvas(page: PdfJsPage, widthPx: number): Promise<HTMLCan
   return canvas;
 }
 
+/** Pages larger than this are kept as JPEG (small pictures, like thumbnails, stay PNG). */
+const JPEG_FROM_PIXELS = 1_500_000;
+
 function canvasToBlobUrl(canvas: HTMLCanvasElement): Promise<string> {
+  // JPEG at 95 % looks the same as PNG, but a scanned page is saved several
+  // times faster and takes a quarter of the memory (important on iPad and iPhone).
+  const jpeg = canvas.width * canvas.height > JPEG_FROM_PIXELS;
   return new Promise((resolve, reject) => {
     canvas.toBlob(
       (blob) => (blob ? resolve(URL.createObjectURL(blob)) : reject(new Error('toBlob failed'))),
-      'image/png',
+      jpeg ? 'image/jpeg' : 'image/png',
+      jpeg ? 0.95 : undefined,
     );
   });
 }

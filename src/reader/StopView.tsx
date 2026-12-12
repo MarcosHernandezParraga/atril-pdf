@@ -172,6 +172,38 @@ function Spread({
   );
 }
 
+/**
+ * Look-ahead view: height of the strip with the start of the next page, and
+ * width of both pages. Also used to prepare the pages in advance at that size.
+ */
+export function lookaheadLayout(
+  page: PageRef,
+  next: PageRef | undefined,
+  width: number,
+  height: number,
+  fallback: number,
+  /** End of the next page's first system (page analysis), if known. */
+  firstSystemEnd: number | null | undefined,
+): { strip: number; w: number } {
+  if (!next) return { strip: 0, w: fitWidth(page, width, height) };
+  // First try with the detected height of the next page's first system.
+  let strip = clampLookahead(fallback) * height;
+  if (firstSystemEnd != null) {
+    // The strip must hold the first system of the next page shown at the same width as the
+    // current page, while the current page fits in the remaining height: solve both at once.
+    const end = toCroppedFraction(next, firstSystemEnd);
+    const k = end * (pageHeightForWidth(next, 1000) / 1000); // strip height per unit of width
+    const a = 1000 / pageHeightForWidth(page, 1000); // width / height of the current page
+    const w0 = Math.min(width, (a * height) / (1 + k * a));
+    // A very tall first system (conductor scores) is shown only in part, so the
+    // page being read stays large: at most a quarter of the screen (or the
+    // strip height chosen in the settings, if larger).
+    const most = clampLookahead(Math.max(0.25, fallback)) * height;
+    strip = Math.max(0.1 * height, Math.min(most, k * w0 + 4));
+  }
+  return { strip, w: fitWidth(page, width, height - strip) };
+}
+
 function Lookahead({
   page,
   next,
@@ -193,18 +225,7 @@ function Lookahead({
   const analysis = usePageAnalysis(next, true);
   if (!next)
     return <SinglePage page={page} width={width} height={height} filter={filter} brightness={brightness} />;
-  // First try with the detected height of the next page's first system.
-  let strip = clampLookahead(fallback) * height;
-  if (analysis?.firstSystemEnd != null) {
-    // The strip must hold the first system of the next page shown at the same width as the
-    // current page, while the current page fits in the remaining height: solve both at once.
-    const end = toCroppedFraction(next, analysis.firstSystemEnd);
-    const k = end * (pageHeightForWidth(next, 1000) / 1000); // strip height per unit of width
-    const a = 1000 / pageHeightForWidth(page, 1000); // width / height of the current page
-    const w0 = Math.min(width, (a * height) / (1 + k * a));
-    strip = Math.max(0.1 * height, Math.min(0.35 * height, k * w0 + 4));
-  }
-  const w = fitWidth(page, width, height - strip);
+  const { strip, w } = lookaheadLayout(page, next, width, height, fallback, analysis?.firstSystemEnd);
   const hPage = pageHeightForWidth(page, w);
   const band = Math.min(1, strip / pageHeightForWidth(next, w));
   return (

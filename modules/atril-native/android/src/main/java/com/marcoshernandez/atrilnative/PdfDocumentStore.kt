@@ -75,18 +75,23 @@ class PdfDocumentStore(private val context: Context) {
 
   private fun get(handle: String): Doc = docs[handle] ?: throw PdfMissingException()
 
-  /** Renders a page to a PNG file in the cache (reused when already rendered at that width). */
+  /**
+   * Renders a page to a JPEG file in the cache (reused when already rendered at that width).
+   * At 95 % it looks the same as a PNG, but a scanned page is saved and read many times
+   * faster (PNG took seconds for each page of a heavy conductor score) and takes a third
+   * of the space, so many more pages stay ready.
+   */
   fun render(handle: String, pageIndex: Int, widthPx: Int): Triple<String, Int, Int> {
     val doc = get(handle)
     val (w, h) = targetSize(doc, pageIndex, widthPx)
-    val out = File(cacheDir, "${doc.fingerprint}-$pageIndex-$w.png")
+    val out = File(cacheDir, "${doc.fingerprint}-$pageIndex-$w.jpg")
     if (out.exists() && out.length() > 0) {
       out.setLastModified(System.currentTimeMillis())
       return Triple("file://${out.absolutePath}", w, h)
     }
     val bitmap = drawPage(doc, pageIndex, w, h)
     val tmp = File(cacheDir, "${out.name}.tmp")
-    FileOutputStream(tmp).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    FileOutputStream(tmp).use { bitmap.compress(Bitmap.CompressFormat.JPEG, 95, it) }
     bitmap.recycle()
     tmp.renameTo(out)
     return Triple("file://${out.absolutePath}", w, h)

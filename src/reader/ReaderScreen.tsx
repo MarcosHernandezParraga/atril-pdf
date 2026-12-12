@@ -75,7 +75,7 @@ import {
   RenderZoomContext,
 } from './PageView';
 import { PerformanceChrome, useDesktopFullscreenSync } from './performance';
-import { StopView } from './StopView';
+import { lookaheadLayout, StopView } from './StopView';
 import { analysePage } from './usePageAnalysis';
 import { parseViewState, useDocument } from './useDocument';
 import { PagePanel, type PagePanelActions } from './PagePanel';
@@ -231,6 +231,14 @@ export function ReaderScreen() {
     return () => clearTimeout(timer);
   }, [doc, mode, currentPage, viewState]);
 
+  const lookaheadFallback = viewState.lookahead ?? reader.lookaheadFraction;
+
+  // The page on screen is drawn before any other (see RenderQueue).
+  useEffect(() => {
+    getServices().renderer.setFocus(pages, currentPage);
+  }, [pages, currentPage]);
+  useEffect(() => () => getServices().renderer.setFocus(null), []);
+
   // Pre-render the pages around the current one so turning is instantaneous.
   useEffect(() => {
     if (pages.length === 0) return;
@@ -244,15 +252,40 @@ export function ReaderScreen() {
         : effectiveMode === 'two-page'
           ? fitWidth(p, (size.width - 6) / 2, size.height)
           : fitWidth(p, size.width, size.height);
+    let alive = true;
     const timer = setTimeout(() => {
       const renderer = getServices().renderer;
-      for (const p of order) renderer.prefetch([p], renderPixelWidth(p, displayWidth(p)));
+      for (const p of order) {
+        if (effectiveMode !== 'vertical-lookahead') {
+          renderer.prefetch([p], renderPixelWidth(p, displayWidth(p)));
+          continue;
+        }
+        // Look-ahead: the page is narrower, to leave room for the strip, whose
+        // height depends on the next page; prepare both at the size they will have.
+        const next = pages[pages.indexOf(p) + 1];
+        void (next ? analysePage(next) : Promise.resolve(null)).then((a) => {
+          if (!alive) return;
+          const { w } = lookaheadLayout(
+            p,
+            next,
+            size.width,
+            size.height,
+            lookaheadFallback,
+            a?.firstSystemEnd,
+          );
+          renderer.prefetch([p], renderPixelWidth(p, w));
+          if (next) renderer.prefetch([next], renderPixelWidth(next, w));
+        });
+      }
     }, 60);
     if (effectiveMode === 'half-page' || effectiveMode === 'vertical-lookahead') {
       order.slice(0, 2).forEach((p) => void analysePage(p));
     }
-    return () => clearTimeout(timer);
-  }, [currentPage, pages, size.width, size.height, effectiveMode]);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [currentPage, pages, size.width, size.height, effectiveMode, lookaheadFallback]);
 
   // Concert: near the end of a piece, prepare the first page of the next one.
   const nextPiece = pieces && pieceIndex >= 0 ? pieces[pieceIndex + 1] : undefined;
@@ -415,8 +448,7 @@ export function ReaderScreen() {
     return { w, h: pageHeightForWidth(singlePage, w) };
   }, [singlePage, zoomBox]);
   const {
-    pinch: zoomPinch,
-    move: zoomMove,
+    gesture: zoomGesture,
     style: zoomStyle,
     zoom,
     zoomed,
@@ -517,7 +549,7 @@ export function ReaderScreen() {
       if (a) turn(a === 'next' ? 1 : -1);
     },
   });
-  const gestures = useCompetingGestures(zoomPinch, zoomMove, pan, tap);
+  const gestures = useCompetingGestures(zoomGesture, pan, tap);
 
   // ------------------------------------------- staff and image on the page
   const insertObject = async (kind: 'staff' | 'image') => {
@@ -761,7 +793,7 @@ export function ReaderScreen() {
       height={size.height}
       lookahead={effectiveMode === 'vertical-lookahead'}
       halfStyle={reader.halfPageStyle}
-      lookaheadFallback={viewState.lookahead ?? reader.lookaheadFraction}
+      lookaheadFallback={lookaheadFallback}
       splits={viewState.splits ?? {}}
       filter={filter}
       brightness={reader.brightness}

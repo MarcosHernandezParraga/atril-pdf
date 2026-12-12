@@ -1,10 +1,18 @@
 # Progreso del proyecto
 
-*Actualizado: 2 de diciembre de 2026 — versión 1.0.4 preparada (1.0.3 publicada)*
+*Actualizado: 12 de diciembre de 2026 — versión 1.0.5 preparada (1.0.4 publicada)*
 
 Este archivo permite retomar el trabajo exactamente donde se dejó. Leyenda: ✅ hecho y probado · 🟡 hecho, falta probar en dispositivo real · ⏳ pendiente.
 
-## Versión 1.0.4: escribir con la página ampliada y nombre del editor con tildes ✅ (preparada; falta publicarla)
+## Versión 1.0.5: zoom sin saltos, anticipación y partituras de director pesadas ✅ (preparada; falta publicarla)
+
+- ✅ **Zoom** (`src/reader/usePageZoom.ts`): pellizco y movimiento con un dedo van juntos (`useSimultaneousGestures`). Cuando cambia el número de dedos, el pellizco vuelve a tomar como punto de partida la posición actual (en Android, al levantar un dedo, el centro del pellizco saltaba al dedo que quedaba y la página daba un salto). Al pellizcar, el movimiento con un dedo se queda quieto y no lanza la página al soltar. Probado en el navegador con dedos simulados: levantar un dedo antes que el otro no mueve nada; apoyar el segundo dedo mientras se mueve con uno amplía.
+- ✅ **Sin página en blanco** (`src/reader/PageView.tsx`, `src/pdf/pageRenderer.ts`): mientras se prepara la imagen exacta se enseña otra de la misma página ya preparada (`peekNearest`) o la última que se vio. La anticipación prepara las páginas al ancho que tendrán de verdad (`lookaheadLayout` en `StopView.tsx`).
+- ✅ **Vertical con anticipación** (`src/core/contentDetection.ts`): el primer sistema se busca por los pentagramas (filas de líneas largas, grupos de 5 líneas y barra que los une a la izquierda), no solo por los huecos en blanco, que fallaban con matices y ligaduras entre sistemas (salía media página). Si no encuentra pentagramas, usa el método anterior. La franja nunca pasa del tamaño elegido en ajustes (mínimo 25 %). Probado con piano denso (antes 54 %, ahora 20 %), parte de orquesta (14 %) y director (33 % máximo).
+- ✅ **Partituras de director pesadas:** las páginas grandes se guardan como JPEG de calidad 95 (Android `PdfDocumentStore.kt`, iOS `AtrilNativeModule.swift`, web a partir de 1,5 millones de píxeles): igual a la vista y mucho más rápido que PNG con páginas escaneadas (guardar una página escaneada en la prueba: 1,4 s en PNG, 0,02 s en JPEG). Nuevo orden de dibujo (`src/core/renderQueue.ts`): una página cada vez, primero la que está en pantalla y las siguientes, y se saltan las que ya se han dejado atrás. En «Vertical continuo», tras deslizar muy rápido y parar, la página aparece en 0,5 s (antes 1,7 s). Prueba con 16 páginas A3 escaneadas a 400 ppp (90 MB): pasar página ~30 ms, zoom nítido en ~0,3 s sin parpadeo, mover con un dedo a 60 cuadros por segundo.
+- 🟡 Falta probarlo en Android e iPad reales. El cambio de iOS nativo no se compila en GitHub (el iPhone y el iPad usan la versión web).
+
+## Versión 1.0.4: escribir con la página ampliada y nombre del editor con tildes ✅ (publicada el 2 de diciembre de 2026)
 
 - ✅ **Ampliar al escribir** (`src/annotations/AnnotateView.tsx`): el modo escritura usa el mismo zoom que la lectura (`usePageZoom`). Al entrar se conserva la ampliación (`carryZoom` en `zoomMath.ts`: mismo tamaño en pantalla y mismo punto en el centro) y al pulsar «Hecho» vuelve a la lectura igual. Dos dedos amplían; con «Solo lápiz» un dedo mueve la página. Los trazos, el borrador, la selección y el texto pasan por `screenToContent`; el editor de pentagramas e imágenes y el cuadro de texto se dibujan a tamaño de pantalla (`contentRect`). La página se dibuja más nítida al ampliar (`RenderZoomContext`).
 - ✅ **Web:** `touch-action: none` en la zona de escritura mediante `StyleSheet` (el estilo en línea no se aplicaba y el navegador mandaba `pointercancel` al primer movimiento del dedo: cortaba trazos y arrastres).

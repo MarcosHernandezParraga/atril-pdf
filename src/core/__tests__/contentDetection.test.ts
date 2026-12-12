@@ -99,6 +99,36 @@ describe('first system detection (look-ahead strip)', () => {
     expect(end).toBeLessThan(150);
   });
 
+  it('is not fooled by dynamics, slurs or lyrics between the systems', () => {
+    // An orchestral part: one staff per system, with something written in
+    // every space between staves, so there is no fully blank band anywhere.
+    const img = scorePage(10, false, 40, 24);
+    for (let s = 0; s < 10; s++) {
+      const y = 40 + s * 45;
+      // Notes reach y + 26 below and y + 39 above the next staff: fill what is between.
+      fillRect(img, 70 + ((s * 37) % 120), y + 27, 82 + ((s * 37) % 120), y + 34); // "mf"
+      fillRect(img, 220, y + 33, 330, y + 40); // a slur over the next staff
+    }
+    const end = detectFirstSystemEnd(img)! * H;
+    expect(end).toBeGreaterThan(61);
+    expect(end).toBeLessThan(85);
+  });
+
+  it('keeps together the staves joined by a bar line on the left (piano, conductor scores)', () => {
+    // Evenly spaced staves; the first three are one system (joined by the bar line).
+    const img = scorePage(8, false, 40, 40);
+    fillRect(img, 40, 40, 41, 40 + 2 * 61 + 21);
+    const end = detectFirstSystemEnd(img)! * H;
+    expect(end).toBeGreaterThan(40 + 2 * 61 + 21);
+    expect(end).toBeLessThan(40 + 3 * 61);
+  });
+
+  it('returns null when the whole page is one system', () => {
+    const img = scorePage(8, false, 40, 30);
+    fillRect(img, 40, 40, 41, 40 + 7 * 51 + 21);
+    expect(detectFirstSystemEnd(img)).toBeNull();
+  });
+
   it('returns null when there is nothing to detect', () => {
     expect(detectFirstSystemEnd(blank())).toBeNull();
     const one = blank();

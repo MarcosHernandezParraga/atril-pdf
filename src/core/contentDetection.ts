@@ -142,11 +142,122 @@ function profileFor(img: GrayImage, opts: SystemOptions) {
   return { rows, noise };
 }
 
+interface Band {
+  /** First row. */
+  a: number;
+  /** Last row (inclusive). */
+  b: number;
+}
+
+/**
+ * Staves of the page, found by their lines (rows where most of the width is ink).
+ * Each band goes from the top line to the bottom line of one staff. Null when
+ * the page does not show clear staff lines (handwritten, very skewed scan...).
+ */
+function findStaves(img: GrayImage, rows: Uint32Array, x0: number, x1: number): Band[] | null {
+  const lineInk = 0.3 * (x1 - x0);
+  const runs: Band[] = [];
+  for (let y = 0; y < rows.length; y++) {
+    if (rows[y]! < lineInk) continue;
+    const last = runs[runs.length - 1];
+    if (last && last.b === y - 1) last.b = y;
+    else runs.push({ a: y, b: y });
+  }
+  if (runs.length < 2) return null;
+  // Space between the lines of a staff: the usual small gap between runs.
+  const small = runs
+    .slice(1)
+    .map((r, i) => r.a - runs[i]!.b - 1)
+    .filter((g) => g <= img.height * 0.025)
+    .sort((p, q) => p - q);
+  const space = small.length ? small[Math.floor(small.length / 2)]! : 0;
+  const join = Math.max(1, Math.round(space * 1.8));
+  const bands: Band[] = [];
+  for (const r of runs) {
+    const last = bands[bands.length - 1];
+    if (last && r.a - last.b - 1 <= join) last.b = r.b;
+    else bands.push({ ...r });
+  }
+  const staves = bands.filter((band) => band.b - band.a + 1 >= 3);
+  return staves.length >= 2 ? staves : null;
+}
+
+/** True when a vertical line (system bar line, brace) joins the two staves on the left. */
+function joinedOnTheLeft(img: GrayImage, upper: Band, lower: Band, opts: DetectionOptions): boolean {
+  const from = upper.b + 1;
+  const to = lower.a - 1;
+  if (to < from) return true;
+  const xs = Math.floor(img.width * 0.02);
+  const xe = Math.ceil(img.width * 0.4);
+  const need = Math.ceil((to - from + 1) * 0.85);
+  for (let x = xs; x < xe; x++) {
+    let ink = 0;
+    for (let y = from; y <= to; y++) if (img.data[y * img.width + x]! < opts.inkThreshold) ink++;
+    if (ink >= need) return true;
+  }
+  return false;
+}
+
+/**
+ * End of the first system found through the staves: the first two staves that
+ * are not joined by a bar line on the left (and are not closer than the
+ * others, like the two staves of a piano system) belong to different systems.
+ * Dynamics, slurs or lyrics between the systems do not matter.
+ * Undefined when the staves cannot be found; null when the page is one system.
+ */
+function firstSystemEndByStaves(img: GrayImage, opts: SystemOptions): number | null | undefined {
+  const x0 = Math.floor(img.width * 0.03);
+  const x1 = Math.ceil(img.width * 0.97);
+  const rows = rowInkProfile(img, opts, x0, x1);
+  const staves = findStaves(img, rows, x0, x1);
+  if (!staves) return undefined;
+  const distances = staves.slice(1).map((st, i) => st.a - staves[i]!.b);
+  const widest = Math.max(...distances);
+  for (let i = 0; i < staves.length - 1; i++) {
+    if (distances[i]! < widest * 0.7 || joinedOnTheLeft(img, staves[i]!, staves[i + 1]!, opts)) continue;
+    // Cut in the emptiest row between the two staves: the middle of the longest
+    // blank band if there is one, else the row with least ink (nearest the middle).
+    const from = staves[i]!.b + 1;
+    const to = staves[i + 1]!.a - 1;
+    const noise = Math.max(1, Math.floor((x1 - x0) * opts.noiseFraction));
+    let best = -1;
+    let bestLen = 0;
+    for (let y = from, start = -1; y <= to + 1; y++) {
+      const blank = y <= to && rows[y]! <= noise;
+      if (blank && start < 0) start = y;
+      if (!blank && start >= 0) {
+        if (y - start > bestLen) {
+          bestLen = y - start;
+          best = (start + y) / 2;
+        }
+        start = -1;
+      }
+    }
+    if (bestLen < 2) {
+      const mid = (from + to) / 2;
+      let least = Infinity;
+      for (let y = from; y <= to; y++) {
+        const v = rows[y]!;
+        if (v < least || (v === least && Math.abs(y - mid) < Math.abs(best - mid))) {
+          least = v;
+          best = y + 0.5;
+        }
+      }
+    }
+    const end = best / img.height;
+    return end < 0.9 ? end : null;
+  }
+  return null;
+}
+
 /**
  * Bottom of the first system of a page, as a fraction (0..1) of the page height,
- * placed in the middle of the blank band that follows it. Null when not found.
+ * placed in the space that follows it. Null when not found.
  */
 export function detectFirstSystemEnd(img: GrayImage, opts = DEFAULT_SYSTEM_OPTIONS): number | null {
+  const byStaves = firstSystemEndByStaves(img, opts);
+  if (byStaves !== undefined) return byStaves;
+  // No clear staff lines: look for the first wide blank band instead.
   const { rows, noise } = profileFor(img, opts);
   const top = firstAbove(rows, noise);
   if (top < 0) return null;

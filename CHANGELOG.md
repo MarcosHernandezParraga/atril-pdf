@@ -1,5 +1,16 @@
 # Registro de cambios / Changelog
 
+## [1.0.5] — 2026-12-12
+
+### Corregido
+- **Ampliar con dos dedos:** al levantar un dedo antes que el otro, la página ya no da un salto ni se queda en blanco un momento. Se queda donde la dejaste.
+- **Ampliar mientras mueves la página con un dedo:** si apoyas el segundo dedo, ahora amplía (antes no hacía nada).
+- **Vertical con anticipación:** la franja de abajo vuelve a mostrar solo el primer sistema de la página siguiente, no media página. En partituras de director con un solo sistema muy grande por página, la franja tiene un tamaño máximo.
+- **Pasar página:** ya no se ve la página en blanco un momento al pasar, en ningún modo.
+
+### Mejorado
+- **Partituras de director pesadas** (páginas escaneadas grandes): las páginas se preparan mucho más rápido y ocupan menos espacio en el aparato. En «Vertical continuo», si deslizas muy rápido y paras, la página aparece enseguida: se prepara primero la que tienes delante y se saltan las que ya has pasado.
+
 ## [1.0.4] — 2026-12-02
 
 ### Corregido
